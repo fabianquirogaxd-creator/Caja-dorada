@@ -255,7 +255,8 @@ function keyToLabel(key) {
   var vendedor = parts[0] || '';
   var valor = parts[1] || '';
   var grupo = parts[2] ? parts[2].replace('g', 'Grupo #') : '';
-  return (vendedor + ' ' + valor + ' ' + grupo).trim();
+  var copia = parts[3] ? ' (' + parts[3] + ')' : ''; // segunda tabla guardada el mismo dia
+  return (vendedor + ' ' + valor + ' ' + grupo + copia).trim();
 }
 
 function escapeHtml(s) {
@@ -678,6 +679,21 @@ function closeModal() {
   resetKey = null;
 }
 
+// Guarda tablas en historial/<fecha> sin reemplazar nunca lo que ya hay: si ya
+// existe una tabla con el mismo nombre ese dia, se guarda como <nombre>_2, _3...
+function guardarEnHistorial(fecha, tablas) {
+  return db.ref('historial/' + fecha).once('value').then(function(snap) {
+    var existentes = snap.val() || {};
+    var nuevas = {};
+    Object.keys(tablas).forEach(function(k) {
+      var destino = k;
+      for (var n = 2; existentes[destino] || nuevas[destino]; n++) destino = k + '_' + n;
+      nuevas[destino] = tablas[k];
+    });
+    return db.ref('historial/' + fecha).update(nuevas);
+  });
+}
+
 function ejecutarReset() {
   // Se guardan antes de cerrar: closeModal() borra resetKey
   var key = resetKey;
@@ -689,12 +705,13 @@ function ejecutarReset() {
     var dato = allData[key];
     if (!dato) return;
     var clave = limpiarClave(key);
-    paso = db.ref('historial/' + fecha + '/' + clave).set(dato).then(function() {
+    var una = {};
+    una[clave] = dato;
+    paso = guardarEnHistorial(fecha, una).then(function() {
       return db.ref('rifas/' + clave).remove();
     });
   } else {
-    // update y no set: si ya hay historial de ese dia no se borra
-    paso = db.ref('historial/' + fecha).update(allData).then(function() {
+    paso = guardarEnHistorial(fecha, allData).then(function() {
       return db.ref('rifas').remove();
     });
   }
