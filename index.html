@@ -997,13 +997,38 @@ function fechaLocal(offsetDias) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-// Las reservas futuras se pasan solas a la tabla del dia. Se espera a las 6am
-// para no mezclarlas con la tabla de la noche anterior antes de resetearla.
+function sumarDias(iso, n) {
+  var d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// Fecha de la dinamica que tienen las tablas actuales. El admin la guarda al
+// resetear (config/fechaDinamica): despues del cierre la tabla nueva ya es la
+// de manana y la gente puede reservar toda la noche. Si no esta guardada o
+// quedo vieja, se usa la fecha de hoy.
+var fechaDinamicaGuardada = null;
+function obtenerFechaDinamica() {
+  return db.ref('config/fechaDinamica').once('value').then(function(snap) {
+    var f = snap.val();
+    fechaDinamicaGuardada = (f && f >= fechaLocal(0)) ? f : null;
+    return fechaDinamicaGuardada;
+  }, function() { return null; });
+}
+
+// Pasa a las tablas las reservas hechas para la dinamica actual. Sin fecha
+// guardada se espera a las 6am para no mezclarlas con la tabla de la noche anterior.
 var HORA_PASE_FUTURAS = 6;
 function pasarFuturasDeHoy() {
-  if (new Date().getHours() < HORA_PASE_FUTURAS) return Promise.resolve();
-  var hoy = fechaLocal(0);
-  return db.ref('futuras/' + hoy).once('value').then(function(snap) {
+  return obtenerFechaDinamica().then(function(guardada) {
+    if (guardada) return pasarFuturas(guardada);
+    if (new Date().getHours() < HORA_PASE_FUTURAS) return;
+    return pasarFuturas(fechaLocal(0));
+  });
+}
+
+function pasarFuturas(fecha) {
+  return db.ref('futuras/' + fecha).once('value').then(function(snap) {
     var tablas = snap.val() || {};
     var tareas = [];
     Object.keys(tablas).forEach(function(key) {
@@ -1011,7 +1036,7 @@ function pasarFuturasDeHoy() {
       Object.keys(numeros).forEach(function(n) {
         var dato = numeros[n];
         if (!dato) return;
-        var origen = db.ref('futuras/' + hoy + '/' + key + '/numeros/' + n);
+        var origen = db.ref('futuras/' + fecha + '/' + key + '/numeros/' + n);
         tareas.push(db.ref('rifas/' + key + '/numeros/' + n).transaction(function(actual) {
           if (actual !== null) return; // ocupado: queda en futuras para revisarlo en el panel
           return dato;

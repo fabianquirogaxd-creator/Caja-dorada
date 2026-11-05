@@ -73,6 +73,10 @@
     #config-panel #color-bar { margin-bottom: 0 !important; }
     #config-panel #inp-loteria { min-width: 0; }
     #main-tabs { flex-wrap: wrap; }
+    .reset-label { display: block; font-size: 12px; color: #8ab4cc; margin-bottom: 5px; }
+    .reset-fecha { width: 100%; background: rgba(255,255,255,0.07); border: 1px solid #2a4a6a; border-radius: 8px; color: #fff; padding: 9px 10px; font-size: 14px; color-scheme: dark; margin-bottom: 10px; }
+    .reset-check { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: rgba(255,255,255,0.75); line-height: 1.4; margin-bottom: 1.25rem; cursor: pointer; }
+    .reset-check input { margin-top: 2px; accent-color: #f5c842; }
     .fut-btn { padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(58,184,110,0.5); background: rgba(58,184,110,0.12); color: #3ab86e; font-size: 11px; cursor: pointer; }
     .fut-btn.fut-quitar { border-color: rgba(240,149,149,0.5); background: rgba(139,26,26,0.2); color: #f09595; }
     .fut-btn.fut-quitar.confirmar { background: #8b1a1a; color: #fff; border-color: #f09595; font-weight: 600; }
@@ -185,6 +189,9 @@
   <div id="modal">
     <h2 id="modal-title">Confirmar reseteo</h2>
     <p id="modal-msg"></p>
+    <label class="reset-label">Fecha de la dinámica que se cierra</label>
+    <input type="date" id="reset-fecha" class="reset-fecha" />
+    <label class="reset-check"><input type="checkbox" id="reset-abrir" /> <span id="reset-abrir-txt"></span></label>
     <div id="modal-actions">
       <button class="m-btn" id="mc-cancel">Cancelar</button>
       <button class="m-btn" id="mc-confirm">Si, resetear</button>
@@ -228,8 +235,9 @@ function setSyncStatus(type, text) {
   document.getElementById('sync-text').textContent = text;
 }
 
+// Fecha local de Colombia (toISOString usa UTC y despues de las 7pm ya da el dia siguiente)
 function fechaHoy() {
-  return new Date().toISOString().slice(0, 10);
+  return fechaLocal(0);
 }
 
 function fechaLabel(iso) {
@@ -287,6 +295,10 @@ function guardarLoteria() {
 }
 
 function cargarDatos() {
+  obtenerFechaDinamica().then(function() {
+    if (tabActual === 'hoy') renderTabHoy();
+    if (tabActual === 'futuras') renderFuturas();
+  });
   setSyncStatus('loading', 'Cargando...');
   db.ref('rifas').once('value').then(function(snap) {
     allData = snap.val() || {};
@@ -321,7 +333,7 @@ function showTab(tab) {
 
 function renderFuturas() {
   var content = document.getElementById('content');
-  var hoy = fechaLocal(0);
+  var hoy = fechaDinamicaGuardada || fechaLocal(0); // dinamica actual de las tablas
   var dias = Object.keys(futurasData).sort();
   var html = '';
   var total = 0;
@@ -357,7 +369,7 @@ function renderFuturas() {
     });
     var porCobrar = filas.filter(function(f) { return f.dato.pago !== 'pagado'; }).length;
     html += '<div class="rifa-block"><div class="rifa-header"><div>' +
-      '<div class="rifa-name">' + fechaLabel(dia).replace(/^./, function(c) { return c.toUpperCase(); }) + (dia === hoy ? ' (hoy)' : '') + '</div>' +
+      '<div class="rifa-name">' + fechaLabel(dia).replace(/^./, function(c) { return c.toUpperCase(); }) + (dia === hoy ? ' (dinámica actual)' : '') + '</div>' +
       '<div class="rifa-stats">' + filas.length + ' reservados - ' + porCobrar + ' sin pagar' +
       (vencido ? ' - <span style="color:#f09595;font-weight:600;">No se pudieron pasar a la tabla: el numero ya estaba ocupado</span>' : '') +
       '</div></div></div>' +
@@ -567,7 +579,7 @@ function renderTabHoy() {
     rDia.vendidos += r.vendidos; rDia.porContactar += r.porContactar;
   });
   content.innerHTML =
-    resumenHtml(rDia, 'Resumen del día · ' + keys.length + (keys.length === 1 ? ' tabla' : ' tablas')) +
+    resumenHtml(rDia, 'Dinámica del ' + fechaLabel(fechaDinamicaGuardada || fechaLocal(0)) + ' · ' + keys.length + (keys.length === 1 ? ' tabla' : ' tablas')) +
     '<div class="vendor-tabs-wrap"><div class="vendor-tabs" id="vendor-tabs-inner">' + tabsHtml + '</div></div>' +
     '<div class="rifa-block">' +
     '<div class="rifa-header">' +
@@ -635,12 +647,29 @@ function renderHistorial() {
   }
 }
 
+// La dinamica que se esta cerrando: la guardada al ultimo reset, o si no hay,
+// hoy (o ayer si se resetea en la madrugada/manana del dia siguiente).
+function fechaDinamicaACerrar() {
+  if (fechaDinamicaGuardada && fechaDinamicaGuardada <= fechaLocal(0)) return fechaDinamicaGuardada;
+  return new Date().getHours() < 12 ? fechaLocal(-1) : fechaLocal(0);
+}
+
+function actualizarTextoAbrir() {
+  var f = document.getElementById('reset-fecha').value;
+  document.getElementById('reset-abrir-txt').textContent = f
+    ? 'Abrir las tablas nuevas para la dinámica del ' + fechaLabel(sumarDias(f, 1)) + ' (los clientes pueden reservar desde ya)'
+    : 'Abrir las tablas nuevas para la dinámica siguiente';
+}
+
 function confirmarReset(key) {
   resetKey = key;
   document.getElementById('modal-title').textContent = key ? 'Resetear rifa' : 'Resetear todo';
   document.getElementById('modal-msg').textContent = key
     ? 'Borrar todos los numeros de ' + keyToLabel(key) + '? Se guardara en el historial.'
-    : 'Borrar TODAS las rifas de hoy? Se guardaran en el historial.';
+    : 'Borrar TODAS las rifas? Se guardaran en el historial.';
+  document.getElementById('reset-fecha').value = fechaDinamicaACerrar();
+  document.getElementById('reset-abrir').checked = !key;
+  actualizarTextoAbrir();
   document.getElementById('modal-bg').classList.add('open');
 }
 
@@ -650,28 +679,39 @@ function closeModal() {
 }
 
 function ejecutarReset() {
-  var hoy = fechaHoy();
+  // Se guardan antes de cerrar: closeModal() borra resetKey
+  var key = resetKey;
+  var fecha = document.getElementById('reset-fecha').value || fechaDinamicaACerrar();
+  var abrirSiguiente = document.getElementById('reset-abrir').checked;
   closeModal();
-  if (resetKey) {
-    var dato = allData[resetKey];
+  var paso;
+  if (key) {
+    var dato = allData[key];
     if (!dato) return;
-    var clave = limpiarClave(resetKey);
-    db.ref('historial/' + hoy + '/' + clave).set(dato).then(function() {
+    var clave = limpiarClave(key);
+    paso = db.ref('historial/' + fecha + '/' + clave).set(dato).then(function() {
       return db.ref('rifas/' + clave).remove();
-    }).then(function() {
-      delete allData[resetKey];
-      vendedorActual = null;
-      renderTabHoy();
     });
   } else {
-    db.ref('historial/' + hoy).set(allData).then(function() {
+    // update y no set: si ya hay historial de ese dia no se borra
+    paso = db.ref('historial/' + fecha).update(allData).then(function() {
       return db.ref('rifas').remove();
-    }).then(function() {
-      allData = {};
-      vendedorActual = null;
-      renderTabHoy();
     });
   }
+  paso.then(function() {
+    if (!abrirSiguiente) return;
+    var siguiente = sumarDias(fecha, 1);
+    return db.ref('config/fechaDinamica').set(siguiente).then(function() {
+      fechaDinamicaGuardada = siguiente;
+      return pasarFuturas(siguiente); // las reservas que ya habia para esa dinamica entran de una
+    });
+  }).then(function() {
+    vendedorActual = null;
+    setSyncStatus('ok', 'Guardado en historial: ' + fechaLabel(fecha));
+    cargarDatos();
+  }).catch(function(e) {
+    setSyncStatus('err', 'Error al resetear (' + ((e && e.code) || 'error') + ')');
+  });
 }
 
 function abrirExportModal() {
@@ -813,6 +853,7 @@ function initApp() {
   }
   document.getElementById('mc-cancel').onclick = closeModal;
   document.getElementById('mc-confirm').onclick = ejecutarReset;
+  document.getElementById('reset-fecha').addEventListener('change', actualizarTextoAbrir);
   document.getElementById('exp-btn-hoy').onclick = function() { exportarExcel('hoy'); };
   document.getElementById('exp-btn-hist').onclick = mostrarHistorialExport;
   document.getElementById('exp-btn-back').onclick = function() {
@@ -835,13 +876,38 @@ function fechaLocal(offsetDias) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-// Las reservas futuras se pasan solas a la tabla del dia. Se espera a las 6am
-// para no mezclarlas con la tabla de la noche anterior antes de resetearla.
+function sumarDias(iso, n) {
+  var d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// Fecha de la dinamica que tienen las tablas actuales. El admin la guarda al
+// resetear (config/fechaDinamica): despues del cierre la tabla nueva ya es la
+// de manana y la gente puede reservar toda la noche. Si no esta guardada o
+// quedo vieja, se usa la fecha de hoy.
+var fechaDinamicaGuardada = null;
+function obtenerFechaDinamica() {
+  return db.ref('config/fechaDinamica').once('value').then(function(snap) {
+    var f = snap.val();
+    fechaDinamicaGuardada = (f && f >= fechaLocal(0)) ? f : null;
+    return fechaDinamicaGuardada;
+  }, function() { return null; });
+}
+
+// Pasa a las tablas las reservas hechas para la dinamica actual. Sin fecha
+// guardada se espera a las 6am para no mezclarlas con la tabla de la noche anterior.
 var HORA_PASE_FUTURAS = 6;
 function pasarFuturasDeHoy() {
-  if (new Date().getHours() < HORA_PASE_FUTURAS) return Promise.resolve();
-  var hoy = fechaLocal(0);
-  return db.ref('futuras/' + hoy).once('value').then(function(snap) {
+  return obtenerFechaDinamica().then(function(guardada) {
+    if (guardada) return pasarFuturas(guardada);
+    if (new Date().getHours() < HORA_PASE_FUTURAS) return;
+    return pasarFuturas(fechaLocal(0));
+  });
+}
+
+function pasarFuturas(fecha) {
+  return db.ref('futuras/' + fecha).once('value').then(function(snap) {
     var tablas = snap.val() || {};
     var tareas = [];
     Object.keys(tablas).forEach(function(key) {
@@ -849,7 +915,7 @@ function pasarFuturasDeHoy() {
       Object.keys(numeros).forEach(function(n) {
         var dato = numeros[n];
         if (!dato) return;
-        var origen = db.ref('futuras/' + hoy + '/' + key + '/numeros/' + n);
+        var origen = db.ref('futuras/' + fecha + '/' + key + '/numeros/' + n);
         tareas.push(db.ref('rifas/' + key + '/numeros/' + n).transaction(function(actual) {
           if (actual !== null) return; // ocupado: queda en futuras para revisarlo en el panel
           return dato;

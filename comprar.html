@@ -385,29 +385,67 @@ function diaCorto(iso) {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function textoFecha(fecha) {
-  return fecha === 'hoy' ? 'la dinamica de hoy' : 'la dinamica del ' + fechaLarga(fecha);
+// Fecha de la dinamica de las tablas actuales ('hoy' en el codigo). Despues del
+// cierre de la noche el admin la pasa a manana.
+var fechaBase = fechaLocal(0);
+
+function etiquetaDia(iso) {
+  if (iso === fechaLocal(0)) return 'Hoy';
+  if (iso === fechaLocal(1)) return 'Mañana';
+  return diaCorto(iso);
+}
+
+// Nombre corto para mostrar: 'Hoy', 'Mañana' o la fecha larga
+function nombreFecha(fecha) {
+  var iso = fecha === 'hoy' ? fechaBase : fecha;
+  var e = etiquetaDia(iso);
+  return e === 'Hoy' || e === 'Mañana' ? e : fechaLarga(iso);
 }
 
 function buildFechas() {
   var html = '';
   for (var i = 0; i <= DIAS_ADELANTE; i++) {
-    var iso = fechaLocal(i);
+    var iso = sumarDias(fechaBase, i);
     var valor = i === 0 ? 'hoy' : iso;
-    var titulo = i === 0 ? 'Hoy' : (i === 1 ? 'Mañana' : diaCorto(iso));
+    var titulo = etiquetaDia(iso);
     html += '<button class="fecha-btn' + (valor === fechaActual ? ' active' : '') + '" data-fecha="' + valor + '">' +
       titulo + '<small>' + fechaDesdeIso(iso).getDate() + '</small></button>';
   }
   document.getElementById('fechas').innerHTML = html;
 }
 
-// Las reservas futuras se pasan solas a la tabla del dia. Se espera a las 6am
-// para no mezclarlas con la tabla de la noche anterior antes de resetearla.
+function sumarDias(iso, n) {
+  var d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// Fecha de la dinamica que tienen las tablas actuales. El admin la guarda al
+// resetear (config/fechaDinamica): despues del cierre la tabla nueva ya es la
+// de manana y la gente puede reservar toda la noche. Si no esta guardada o
+// quedo vieja, se usa la fecha de hoy.
+var fechaDinamicaGuardada = null;
+function obtenerFechaDinamica() {
+  return db.ref('config/fechaDinamica').once('value').then(function(snap) {
+    var f = snap.val();
+    fechaDinamicaGuardada = (f && f >= fechaLocal(0)) ? f : null;
+    return fechaDinamicaGuardada;
+  }, function() { return null; });
+}
+
+// Pasa a las tablas las reservas hechas para la dinamica actual. Sin fecha
+// guardada se espera a las 6am para no mezclarlas con la tabla de la noche anterior.
 var HORA_PASE_FUTURAS = 6;
 function pasarFuturasDeHoy() {
-  if (new Date().getHours() < HORA_PASE_FUTURAS) return Promise.resolve();
-  var hoy = fechaLocal(0);
-  return db.ref('futuras/' + hoy).once('value').then(function(snap) {
+  return obtenerFechaDinamica().then(function(guardada) {
+    if (guardada) return pasarFuturas(guardada);
+    if (new Date().getHours() < HORA_PASE_FUTURAS) return;
+    return pasarFuturas(fechaLocal(0));
+  });
+}
+
+function pasarFuturas(fecha) {
+  return db.ref('futuras/' + fecha).once('value').then(function(snap) {
     var tablas = snap.val() || {};
     var tareas = [];
     Object.keys(tablas).forEach(function(key) {
@@ -415,7 +453,7 @@ function pasarFuturasDeHoy() {
       Object.keys(numeros).forEach(function(n) {
         var dato = numeros[n];
         if (!dato) return;
-        var origen = db.ref('futuras/' + hoy + '/' + key + '/numeros/' + n);
+        var origen = db.ref('futuras/' + fecha + '/' + key + '/numeros/' + n);
         tareas.push(db.ref('rifas/' + key + '/numeros/' + n).transaction(function(actual) {
           if (actual !== null) return; // ocupado: queda en futuras para revisarlo en el panel
           return dato;
@@ -476,8 +514,11 @@ function renderTier() {
   document.getElementById('disp-p3').textContent = p.p3;
   document.getElementById('disp-valor').textContent = '$' + valorActual;
   var aviso = document.getElementById('aviso-fecha');
-  if (fechaActual === 'hoy') {
+  if (fechaActual === 'hoy' && fechaBase === fechaLocal(0)) {
     aviso.classList.remove('open');
+  } else if (fechaActual === 'hoy') {
+    aviso.innerHTML = 'La dinámica de hoy ya cerró. Estás separando para la del <b>' + fechaLarga(fechaBase) + '</b>.';
+    aviso.classList.add('open');
   } else {
     aviso.innerHTML = 'Estás separando para la dinámica del <b>' + fechaLarga(fechaActual) + '</b>. Ese día tu número queda en la tabla automáticamente.';
     aviso.classList.add('open');
@@ -533,7 +574,7 @@ function itemsCarrito() {
 }
 
 function textoItem(it) {
-  return String(it.num).padStart(2, '0') + ' - $' + it.valor.replace('k', '.000') + ' - ' + (it.fecha === 'hoy' ? 'Hoy' : fechaLarga(it.fecha));
+  return String(it.num).padStart(2, '0') + ' - $' + it.valor.replace('k', '.000') + ' - ' + nombreFecha(it.fecha);
 }
 
 function renderCarrito() {
@@ -587,7 +628,7 @@ function renderListaModal(fallidos) {
     var id = idCarrito(it.fecha, it.valor, it.num);
     total += precioValor(it.valor);
     html += '<div class="lista-item' + (fallidos && fallidos[id] ? ' fallo' : '') + '"><span><b>' + String(it.num).padStart(2, '0') + '</b>' +
-      '$' + it.valor.replace('k', '.000') + ' - ' + (it.fecha === 'hoy' ? 'Hoy' : fechaLarga(it.fecha)) + '</span>' +
+      '$' + it.valor.replace('k', '.000') + ' - ' + nombreFecha(it.fecha) + '</span>' +
       '<button class="quitar" data-id="' + id + '" aria-label="Quitar">&times;</button></div>';
   });
   document.getElementById('modal-title').textContent = items.length === 1 ? 'Separar tu número' : 'Separar tus ' + items.length + ' números';
@@ -718,7 +759,7 @@ function buscarBoletos() {
 
   db.ref('futuras').once('value').then(function(snap) {
     var futuras = snap.val() || {};
-    var hoy = fechaLocal(0);
+    var hoy = fechaBase;
     Object.keys(futuras).sort().forEach(function(fecha) {
       if (fecha < hoy) return;
       VALORES.forEach(function(valor) {
@@ -736,7 +777,7 @@ function buscarBoletos() {
       var pagado = r.pago === 'pagado';
       html += '<div class="res-item">' +
         '<div><div class="res-num">' + String(r.num).padStart(2, '0') + '</div>' +
-        '<div class="res-tier">Rifa de $' + r.valor.replace('k', '.000') + ' - ' + (r.fecha === 'hoy' ? 'Hoy' : fechaLarga(r.fecha)) + '</div></div>' +
+        '<div class="res-tier">Rifa de $' + r.valor.replace('k', '.000') + ' - ' + nombreFecha(r.fecha) + '</div></div>' +
         '<div class="res-estado ' + (pagado ? 'pagado' : 'pendiente') + '">' + (pagado ? 'Pagado' : 'Sin pagar') + '</div>' +
         '</div>';
     });
@@ -806,7 +847,12 @@ window.addEventListener('load', function() {
     });
   });
 
-  pasarFuturasDeHoy();
+  pasarFuturasDeHoy().then(function() {
+    fechaBase = fechaDinamicaGuardada || fechaLocal(0);
+    buildFechas();
+    renderTier();
+    renderCarrito();
+  });
   buildFechas();
   buildGrid();
   renderTier();
