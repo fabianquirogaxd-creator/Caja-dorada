@@ -33,7 +33,7 @@
   #aviso-fecha { display: none; margin-bottom: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(0,212,255,0.1); border: 1px solid rgba(0,212,255,0.35); color: #cdf3ff; font-size: 12px; text-align: center; line-height: 1.4; }
   #aviso-fecha.open { display: block; }
   #aviso-fecha b { color: #fff; }
-  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+  #tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-bottom: 12px; }
   .tab-btn { padding: 12px 2px; border-radius: 10px; border: 2px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.6); font-size: 15px; font-weight: 700; cursor: pointer; text-align: center; transition: all 0.15s; }
   .tab-btn.active { background: rgba(245,200,66,0.14); border-color: #f5c842; color: #f5c842; }
 
@@ -351,6 +351,7 @@ var PREMIOS = {
   '50k': { mayor: "$2.500.000", p1: "$250.000", p2: "$250.000", p3: "$250.000" }
 };
 var VALORES = ['5k', '10k', '20k', '50k'];
+var VALORES_DOMINGO = ['5k', '10k']; // los domingos solo juegan estas
 
 var db;
 var refs = {};          // valor -> ref de la tabla de hoy
@@ -412,6 +413,77 @@ function buildFechas() {
       titulo + '<small>' + fechaDesdeIso(iso).getDate() + '</small></button>';
   }
   document.getElementById('fechas').innerHTML = html;
+}
+
+/* ===== LOTERIA DE CADA DIA ===== */
+// Indice = dia de la semana (0 = domingo). Domingos y festivos juega Cafeterito Noche.
+var LOTERIAS = ['CAFETERITO NOCHE', 'LOTERÍA DE CUNDINAMARCA', 'LOTERÍA CRUZ ROJA', 'LOTERÍA DE MANIZALES', 'LOTERÍA DE BOGOTÁ', 'LOTERÍA DE MEDELLÍN', 'LOTERÍA DE BOYACÁ'];
+var festivosCache = {};
+
+function isoDeFecha(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function pascua(anio) { // algoritmo de Meeus/Jones/Butcher
+  var a = anio % 19, b = Math.floor(anio / 100), c = anio % 100;
+  var d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  var h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  var l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  var mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(anio, mes - 1, dia, 12);
+}
+
+// Festivos de Colombia: fijos, los que pasan al lunes (Ley Emiliani) y los de Semana Santa
+function festivosDe(anio) {
+  if (festivosCache[anio]) return festivosCache[anio];
+  var set = {};
+  function fecha(m, d, offset) { return new Date(anio, m - 1, d + (offset || 0), 12); }
+  function alLunes(d) { var dow = d.getDay(); if (dow !== 1) d.setDate(d.getDate() + ((8 - dow) % 7)); return d; }
+  [[1, 1], [5, 1], [7, 20], [8, 7], [12, 8], [12, 25]].forEach(function(f) { set[isoDeFecha(fecha(f[0], f[1]))] = true; });
+  [[1, 6], [3, 19], [6, 29], [8, 15], [10, 12], [11, 1], [11, 11]].forEach(function(f) { set[isoDeFecha(alLunes(fecha(f[0], f[1])))] = true; });
+  var p = pascua(anio);
+  var desdePascua = function(n) { return new Date(p.getFullYear(), p.getMonth(), p.getDate() + n, 12); };
+  set[isoDeFecha(desdePascua(-3))] = true;           // Jueves Santo
+  set[isoDeFecha(desdePascua(-2))] = true;           // Viernes Santo
+  set[isoDeFecha(alLunes(desdePascua(39)))] = true;  // Ascension
+  set[isoDeFecha(alLunes(desdePascua(60)))] = true;  // Corpus Christi
+  set[isoDeFecha(alLunes(desdePascua(68)))] = true;  // Sagrado Corazon
+  festivosCache[anio] = set;
+  return set;
+}
+
+function loteriaDelDia(iso) {
+  var dow = fechaDesdeIso(iso).getDay();
+  var festivo = !!festivosDe(parseInt(iso.slice(0, 4), 10))[iso];
+  return LOTERIAS[(dow === 0 || festivo) ? 0 : dow];
+}
+
+// Hoy se muestra la que puso el admin; los demas dias (o si ya cerro hoy) la de ese dia
+var loteriaAdmin = null;
+function actualizarLoteria() {
+  var iso = fechaActual === 'hoy' ? fechaBase : fechaActual;
+  var nombre = (iso === fechaLocal(0) && loteriaAdmin) ? loteriaAdmin : loteriaDelDia(iso);
+  document.getElementById('loteria-nombre').textContent = nombre;
+}
+
+function valoresDelDia(fecha) {
+  var iso = fecha === 'hoy' ? fechaBase : fecha;
+  return fechaDesdeIso(iso).getDay() === 0 ? VALORES_DOMINGO : VALORES;
+}
+
+// Muestra solo los valores que juegan el dia elegido
+function aplicarValoresDelDia() {
+  var permitidos = valoresDelDia(fechaActual);
+  if (permitidos.indexOf(valorActual) < 0) valorActual = '10k';
+  document.querySelectorAll('.tab-btn').forEach(function(btn) {
+    var valor = btn.getAttribute('data-valor');
+    btn.style.display = permitidos.indexOf(valor) >= 0 ? '' : 'none';
+    btn.classList.toggle('active', valor === valorActual);
+  });
+  // Saca del carrito lo que no juega ese dia
+  Object.keys(carrito).forEach(function(id) {
+    if (valoresDelDia(carrito[id].fecha).indexOf(carrito[id].valor) < 0) delete carrito[id];
+  });
 }
 
 function sumarDias(iso, n) {
@@ -507,6 +579,7 @@ function escucharFutura() {
 }
 
 function renderTier() {
+  actualizarLoteria();
   var p = PREMIOS[valorActual];
   document.getElementById('disp-mayor').textContent = p.mayor;
   document.getElementById('disp-p1').textContent = p.p1;
@@ -802,6 +875,7 @@ function cambiarFecha(fecha) {
   for (var i = 0; i < btns.length; i++) {
     btns[i].classList.toggle('active', btns[i].getAttribute('data-fecha') === fecha);
   }
+  aplicarValoresDelDia();
   buildGrid();
   escucharFutura();
   renderTier();
@@ -828,11 +902,11 @@ window.addEventListener('load', function() {
 
   db.ref('config').once('value').then(function(snap) {
     var cfg = snap.val() || {};
-    if (cfg.loteria) document.getElementById('loteria-nombre').textContent = cfg.loteria;
+    if (cfg.loteria) { loteriaAdmin = cfg.loteria; actualizarLoteria(); }
     if (cfg.gridColor) aplicarTema(cfg.gridColor);
   });
   db.ref('config/loteria').on('value', function(snap) {
-    if (snap.val()) document.getElementById('loteria-nombre').textContent = snap.val();
+    if (snap.val()) { loteriaAdmin = snap.val(); actualizarLoteria(); }
   });
   db.ref('config/gridColor').on('value', function(snap) {
     if (snap.val()) aplicarTema(snap.val());
@@ -850,10 +924,13 @@ window.addEventListener('load', function() {
   pasarFuturasDeHoy().then(function() {
     fechaBase = fechaDinamicaGuardada || fechaLocal(0);
     buildFechas();
+    aplicarValoresDelDia();
+    escucharFutura();
     renderTier();
     renderCarrito();
   });
   buildFechas();
+  aplicarValoresDelDia();
   buildGrid();
   renderTier();
 

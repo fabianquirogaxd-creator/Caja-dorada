@@ -14,7 +14,7 @@
     .brand-logo svg { width: 56px; height: 56px; display: block; margin: 0 auto 4px; filter: drop-shadow(0 4px 10px rgba(245,200,66,0.3)); }
     .brand-name { font-family: Georgia, serif; font-size: 28px; font-weight: 700; letter-spacing: 3px; color: #f5c842; background: linear-gradient(180deg, #fff3b0 0%, #f5c842 50%, #b8860b 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
     .brand-tag { font-size: 10px; letter-spacing: 3px; text-transform: uppercase; color: rgba(245,200,66,0.6); margin-top: 2px; }
-    .valor-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .valor-btns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
     .valor-btn { padding: 11px 0; border-radius: 8px; border: 1px solid #2a4a6a; background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.7); font-size: 15px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
     .valor-btn.selected { background: rgba(245,200,66,0.15); border-color: #f5c842; color: #f5c842; }
     .premio-card { margin-top: 12px; text-align: center; padding: 14px 10px 10px; border-radius: 12px; background: radial-gradient(circle at 50% 0%, rgba(245,200,66,0.18) 0%, rgba(245,200,66,0.04) 70%); border: 1px solid rgba(245,200,66,0.35); }
@@ -548,8 +548,21 @@ function selValor(valor) {
   actualizarPremios();
 }
 
+// Los domingos solo juegan las de 5 y 10 mil
+var VALORES_DOMINGO = ['5k', '10k'];
+function aplicarValoresDelDia() {
+  var fecha = fechaDinamicaGuardada || fechaLocal(0);
+  var domingo = new Date(fecha + 'T12:00:00').getDay() === 0;
+  var btns = document.querySelectorAll('.valor-btn');
+  for (var i = 0; i < btns.length; i++) {
+    var juega = !domingo || VALORES_DOMINGO.indexOf(btns[i].getAttribute('data-valor')) >= 0;
+    btns[i].style.display = juega ? '' : 'none';
+  }
+  if (domingo && VALORES_DOMINGO.indexOf(document.getElementById('inp-valor').value) < 0) selValor('10k');
+}
+
 function entrar() {
-  var v = document.getElementById('inp-vendedor').value.trim();
+  var v =document.getElementById('inp-vendedor').value.trim();
   var val = document.getElementById('inp-valor').value;
   var g = document.getElementById('inp-grupo').value.trim();
   var err = document.getElementById('login-error');
@@ -612,6 +625,7 @@ function salir() {
   document.getElementById('screen-rifa').style.display = 'none';
   document.getElementById('screen-login').style.display = 'block';
   document.getElementById('grid').innerHTML = '';
+  obtenerFechaDinamica().then(aplicarValoresDelDia);
 }
 
 function buildGrid() {
@@ -1061,7 +1075,8 @@ window.addEventListener('load', function() {
     appId: "1:218327954995:web:868569160171f2380c5546"
   });
   db = firebase.database();
-  pasarFuturasDeHoy();
+  aplicarValoresDelDia();
+  pasarFuturasDeHoy().then(aplicarValoresDelDia);
 
   document.getElementById('btn-login').onclick = entrar;
   document.getElementById('valor-btns').addEventListener('click', function(e) {
